@@ -1,0 +1,19 @@
+{
+	"geode": "4.0.0",
+	"gd": {
+		"android": "2.2091",
+		"win": "2.2091"
+	},
+	"version": "v1.1.1",
+	"id": "user.little_nightmares_3d",
+	"name": "Little Nightmares 3D",
+	"developer": "You",
+	"description": "3D Little Nightmares mini-game for GD 2.2091",
+	"dependencies": [
+		{
+			"id": "geode.node-ids",
+			"version": ">=1.18.0",
+			"importance": "recommended"
+		}
+	]
+}
