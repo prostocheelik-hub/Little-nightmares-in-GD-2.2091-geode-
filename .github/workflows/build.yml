@@ -1,0 +1,288 @@
+#include <Geode/Geode.hpp>
+#include <Geode/modify/MenuLayer.hpp>
+#include <vector>
+#include <cmath>
+#include <algorithm>
+
+using namespace geode::prelude;
+
+struct HidingBox {
+    float x;
+    float z;
+    float width;
+    float depth;
+    float height;
+};
+
+class LittleNightmaresLayer : public CCLayer {
+protected:
+    CCDrawNode* m_worldCanvas = nullptr;
+    CCLabelBMFont* m_statusLabel = nullptr;
+    CCLabelBMFont* m_hideHintLabel = nullptr;
+
+    float m_playerX = -380.0f;
+    float m_playerZ = 0.45f;
+    float m_playerY = 0.0f;
+    float m_velY = 0.0f;
+    bool m_isGrounded = true;
+    bool m_facingRight = true;
+    bool m_isHiding = false;
+    float m_walkCycle = 0.0f;
+    float m_stepSoundTimer = 0.0f;
+
+    float m_enemyX = -120.0f;
+    float m_enemyZ = 0.55f;
+    float m_enemyDir = 1.0f;
+    float m_heartbeatTimer = 0.0f;
+
+    float m_moveDirX = 0.0f;
+    float m_moveDirZ = 0.0f;
+    bool m_gameOver = false;
+    bool m_escaped = false;
+
+    std::vector<HidingBox> m_hidingSpots;
+
+public:
+    static CCScene* scene() {
+        auto scene = CCScene::create();
+        auto layer = LittleNightmaresLayer::create();
+        scene->addChild(layer);
+        return scene;
+    }
+
+    static LittleNightmaresLayer* create() {
+        auto ret = new LittleNightmaresLayer();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool init() override {
+        if (!CCLayer::init()) return false;
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        auto bg = CCLayerColor::create({7, 8, 12, 255});
+        this->addChild(bg);
+
+        m_worldCanvas = CCDrawNode::create();
+        this->addChild(m_worldCanvas, 1);
+
+        m_hidingSpots = {
+            {-240.0f, 0.72f, 85.0f, 0.22f, 52.0f},
+            {-10.0f,  0.30f, 95.0f, 0.22f, 55.0f},
+            {210.0f,  0.68f, 90.0f, 0.22f, 52.0f}
+        };
+
+        m_statusLabel = CCLabelBMFont::create("LITTLE NIGHTMARES 3D - USE TABLES TO HIDE!", "bigFont.fnt");
+        m_statusLabel->setScale(0.38f);
+        m_statusLabel->setPosition({winSize.width / 2, winSize.height - 20.f});
+        this->addChild(m_statusLabel, 10);
+
+        m_hideHintLabel = CCLabelBMFont::create("", "goldFont.fnt");
+        m_hideHintLabel->setScale(0.42f);
+        m_hideHintLabel->setPosition({winSize.width / 2, winSize.height - 42.f});
+        this->addChild(m_hideHintLabel, 10);
+
+        auto exitSpr = ButtonSprite::create("Exit", "goldFont.fnt", "GJ_button_06.png", 0.65f);
+        auto exitBtn = CCMenuItemSpriteExtra::create(exitSpr, this, menu_selector(LittleNightmaresLayer::onExit));
+        auto topMenu = CCMenu::create();
+        topMenu->addChild(exitBtn);
+        topMenu->setPosition({42.f, winSize.height - 24.f});
+        this->addChild(topMenu, 10);
+
+        setupControls(winSize);
+
+        FMODAudioEngine::sharedEngine()->playEffect("chestClick.ogg");
+
+        this->scheduleUpdate();
+        return true;
+    }
+
+    void setupControls(CCSize winSize) {
+        auto menu = CCMenu::create();
+        menu->setPosition({0, 0});
+        this->addChild(menu, 10);
+
+        auto makeBtn = [&](const char* text, CCPoint pos, SEL_MenuHandler cb, const char* tex = "GJ_button_04.png") {
+            auto spr = ButtonSprite::create(text, "bigFont.fnt", tex, 0.55f);
+            spr->setOpacity(175);
+            auto btn = CCMenuItemSpriteExtra::create(spr, this, cb);
+            btn->setPosition(pos);
+            menu->addChild(btn);
+        };
+
+        makeBtn("<", {52.f, 52.f}, menu_selector(LittleNightmaresLayer::onLeft));
+        makeBtn(">", {128.f, 52.f}, menu_selector(LittleNightmaresLayer::onRight));
+        makeBtn("IN", {90.f, 90.f}, menu_selector(LittleNightmaresLayer::onIn));
+        makeBtn("OUT", {90.f, 18.f}, menu_selector(LittleNightmaresLayer::onOut));
+
+        makeBtn("HIDE", {winSize.width - 135.f, 52.f}, menu_selector(LittleNightmaresLayer::onToggleHide), "GJ_button_05.png");
+        makeBtn("JUMP", {winSize.width - 58.f, 52.f}, menu_selector(LittleNightmaresLayer::onJump), "GJ_button_01.png");
+    }
+
+    void onLeft(CCObject*) {
+        if (m_isHiding) return;
+        m_moveDirX = -1.0f;
+        m_facingRight = false;
+    }
+    void onRight(CCObject*) {
+        if (m_isHiding) return;
+        m_moveDirX = 1.0f;
+        m_facingRight = true;
+    }
+    void onIn(CCObject*) {
+        if (m_isHiding) return;
+        m_moveDirZ = 1.0f;
+    }
+    void onOut(CCObject*) {
+        if (m_isHiding) return;
+        m_moveDirZ = -1.0f;
+    }
+    void onJump(CCObject*) {
+        if (m_isHiding || !m_isGrounded) return;
+        m_velY = 215.0f;
+        m_isGrounded = false;
+        FMODAudioEngine::sharedEngine()->playEffect("playSound_01.ogg");
+    }
+
+    bool isNearHidingSpot() {
+        for (const auto& box : m_hidingSpots) {
+            if (std::abs(m_playerX - box.x) < (box.width * 0.65f) &&
+                std::abs(m_playerZ - box.z) < (box.depth * 0.85f)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void onToggleHide(CCObject*) {
+        if (m_gameOver || m_escaped) return;
+        if (m_isHiding) {
+            m_isHiding = false;
+            FMODAudioEngine::sharedEngine()->playEffect("chestClick.ogg");
+        } else if (isNearHidingSpot()) {
+            m_isHiding = true;
+            m_moveDirX = 0.0f;
+            m_moveDirZ = 0.0f;
+            FMODAudioEngine::sharedEngine()->playEffect("chestOpen01.ogg");
+        }
+    }
+
+    void onExit(CCObject*) {
+        CCDirector::sharedDirector()->replaceScene(CCTransitionFade::create(0.35f, MenuLayer::scene(false)));
+    }
+
+    CCPoint project3D(float x, float y, float z, CCSize winSize) {
+        float perspective = 1.0f - (z * 0.46f);
+        float screenX = (winSize.width * 0.5f) + (x * perspective);
+        float floorY = 58.0f + (z * 112.0f);
+        float screenY = floorY + (y * perspective);
+        return {screenX, screenY};
+    }
+
+    void update(float dt) override {
+        if (m_gameOver || m_escaped) return;
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        float speed = std::abs(m_moveDirX) + std::abs(m_moveDirZ);
+        if (!m_isHiding && speed > 0.05f) {
+            m_playerX += m_moveDirX * 125.0f * dt;
+            m_playerZ += m_moveDirZ * 0.62f * dt;
+            m_walkCycle += dt * 11.0f;
+
+            m_stepSoundTimer -= dt;
+            if (m_stepSoundTimer <= 0.0f && m_isGrounded) {
+                FMODAudioEngine::sharedEngine()->playEffect("chestClick.ogg");
+                m_stepSoundTimer = 0.36f;
+            }
+        }
+
+        m_moveDirX *= 0.87f;
+        m_moveDirZ *= 0.87f;
+
+        m_playerX = std::clamp(m_playerX, -430.0f, 440.0f);
+        m_playerZ = std::clamp(m_playerZ, 0.06f, 0.94f);
+
+        if (!m_isGrounded) {
+            m_playerY += m_velY * dt;
+            m_velY -= 640.0f * dt;
+            if (m_playerY <= 0.0f) {
+                m_playerY = 0.0f;
+                m_velY = 0.0f;
+                m_isGrounded = true;
+            }
+        }
+
+        if (m_isHiding) {
+            m_hideHintLabel->setString("[ HIDDEN IN SHADOWS ]");
+            m_hideHintLabel->setColor({120, 220, 255});
+        } else if (isNearHidingSpot()) {
+            m_hideHintLabel->setString("PRESS [HIDE] TO DUCK UNDER TABLE");
+            m_hideHintLabel->setColor({255, 225, 110});
+        } else {
+            m_hideHintLabel->setString("");
+        }
+
+        float dx = m_playerX - m_enemyX;
+        float dz = m_playerZ - m_enemyZ;
+        float dist = std::sqrt(dx * dx + (dz * 220.0f) * (dz * 220.0f));
+
+        if (!m_isHiding && dist < 320.0f) {
+            if (dist > 1.0f) {
+                m_enemyX += (dx / dist) * 86.0f * dt;
+                m_enemyZ += ((dz * 220.0f) / dist) * 0.42f * dt;
+            }
+            m_heartbeatTimer -= dt;
+            if (m_heartbeatTimer <= 0.0f) {
+                FMODAudioEngine::sharedEngine()->playEffect("quitSound_01.ogg");
+                m_heartbeatTimer = std::max(0.35f, dist / 350.0f);
+            }
+        } else {
+            m_enemyX += m_enemyDir * 58.0f * dt;
+            if (m_enemyX > 310.0f) m_enemyDir = -1.0f;
+            if (m_enemyX < -310.0f) m_enemyDir = 1.0f;
+            m_enemyZ += (0.50f - m_enemyZ) * 0.8f * dt;
+        }
+
+        if (!m_isHiding && dist < 24.0f && m_playerY < 28.0f) {
+            m_gameOver = true;
+            m_statusLabel->setString("CAUGHT! TAP EXIT TO TRY AGAIN");
+            m_statusLabel->setColor({255, 65, 65});
+            FMODAudioEngine::sharedEngine()->playEffect("explode_11.ogg");
+        } else if (m_playerX > 410.0f) {
+            m_escaped = true;
+            m_statusLabel->setString("STAGE CLEARED! YOU ESCAPED!");
+            m_statusLabel->setColor({110, 255, 140});
+            FMODAudioEngine::sharedEngine()->playEffect("endStart_02.ogg");
+        }
+
+        render3DRoom(winSize);
+    }
+
+    void draw3DBox(float cx, float cz, float w, float d, float h, ccColor4F topCol, ccColor4F frontCol, ccColor4F sideCol, CCSize winSize) {
+        float x0 = cx - w * 0.5f;
+        float x1 = cx + w * 0.5f;
+        float z0 = cz - d * 0.5f;
+        float z1 = cz + d * 0.5f;
+
+        CCPoint fBL = project3D(x0, 0, z0, winSize);
+        CCPoint fBR = project3D(x1, 0, z0, winSize);
+        CCPoint fTR = project3D(x1, h, z0, winSize);
+        CCPoint fTL = project3D(x0, h, z0, winSize);
+
+        CCPoint bTR = project3D(x1, h, z1, winSize);
+        CCPoint bTL = project3D(x0, h, z1, winSize);
+        CCPoint bBR = project3D(x1, 0, z1, winSize);
+
+        CCPoint rightFace[4] = {fBR, bBR, bTR, fTR};
+        m_worldCanvas->drawPolygon(rightFace, 4, sideCol, 0.8f, {0.05f, 0.05f, 0.07f, 1.0f});
+
+        CCPoint topFace[4] = {fTL, fTR, bTR, bTL};
+        m_worldCanvas->drawPolygon(topFace, 4, topCol, 0.8f, {0.15f, 0.14f, 0.18f, 1.0f});
+
+        CCPoint frontFace[4] = {fBL, fBR, fTR, fTL};
