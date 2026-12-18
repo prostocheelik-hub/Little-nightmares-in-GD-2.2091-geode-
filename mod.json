@@ -1,5 +1,5 @@
 {
-	"geode": "4.0.0",
+	"geode": "5.0.0",
 	"gd": {
 		"android": "2.2091",
 		"win": "2.2091"
@@ -12,7 +12,7 @@
 	"dependencies": [
 		{
 			"id": "geode.node-ids",
-			"version": ">=1.18.0",
+			"version": ">=1.20.0",
 			"importance": "recommended"
 		}
 	]
